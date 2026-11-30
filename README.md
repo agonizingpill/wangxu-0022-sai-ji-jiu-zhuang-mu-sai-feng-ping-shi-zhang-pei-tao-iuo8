@@ -19,6 +19,17 @@ HTTP 网关、直连 API、数据库依次为 18601、19601、18101。接口参�
 | operator | operator-wangxu-demo | 登调湿规格、量规检样、装盘扫码 |
 | viewer | viewer-wangxu-demo | 核对拟合、实际抽检、放行和料斗库存 |
 
+## 中途换瓶口
+
+玻璃瓶不够时，一张灌装单可在中途换一次瓶口，斗里剩下的木塞接着用：
+
+1. 用原调湿塞径与原配对读数（同一材质、同一 5 个百分点湿度档）估计新颈的拔出力；读数不足八对或落在观测跨度外则不换。
+2. 新瓶口筛查须在新颈的拉力上下限内，且三只新瓶实拉都合格。任一处不过、或已有不合格实拉留档，就不换。
+3. `POST /bottling/{code}/neck-change` 把换口与首盘装盘同时提交：`stopped_filled` 为停机时已实灌的瓶数，`hopper_carry = 已入斗数 - stopped_filled` 转给新段继续用；只有新扫描的盘扣库存，斗余不回补。新段装盘量不得超过尚未入斗的瓶数。
+4. 换口后原段不再收盘（`409`），首段瓶数在这个时候就定下来。
+5. `POST /bottling/{code}/neck-change` 以 `change_ref` 幂等：同单同内容原样重试返回既有记录，不重复划斗余；内容不同则以 `409` 拒绝。
+6. `POST /bottling/{code}/seal` 交 `{"segments": [首段瓶数, 次段瓶数]}`，两段各自按当时的放行单封线，瓶数之和须等于原单。接口查验两段的放行凭证，凭证见 `GET /bottling/{code}/neck-change` 的 `segments[].release_ref`。
+
 ## 一次封装班
 
 1. 08:15 确认 `CORK-N11` 有 400 只天然木塞，`NECK-J12` 的实测瓶口为 18.60 mm。
@@ -35,6 +46,6 @@ Deming 回归以调湿塞径减瓶颈孔径作为自变量，拔出力作为因�
 
 同湿度档的三个独立实拉样本均合规才可签适配。负面抽检证据不会被新一轮覆盖。装斗记录按实际扫描盘编号，仅允许同放行批次。每条扣库和登记在同一事务内。被隔离批次不可再投料或封线。
 
-业务文件在 `backend/domain`，数据库定义在 `backend/migrations`。材质枚举位于 `catalog.py`、`010_cork_and_neck.sql` 和 `020_paired_calibration.sql`。试配阶段由 `030_compatibility_trials.sql`、`compatibility_trials.py`、`physical_pulls.py` 和 `compatibility_release.py` 落地。角色由 `001_core.sql` 与各路由依赖限制。
+业务文件在 `backend/domain`，数据库定义在 `backend/migrations`。材质枚举位于 `catalog.py`、`010_cork_and_neck.sql` 和 `020_paired_calibration.sql`。试配阶段由 `030_compatibility_trials.sql`、`compatibility_trials.py`、`physical_pulls.py` 和 `compatibility_release.py` 落地。中途换口由 `050_neck_changes.sql`、`neck_changes.py` 与 `hopper_ledger.py` 落地：`run_neck_changes` 记换口与斗余，`bottling_segment_seals` 存两段各自的放行凭证与瓶数，`hopper_loads.segment` 标出盘属于哪一段。角色由 `001_core.sql` 与各路由依赖限制。
 
 Python 3.11/FastAPI、PostgreSQL、Redis、worker 与 Nginx 组成五服务。环境变量模板在 `.env.example`，含口令密钥、端口和 `SEED_DEMO`。本地开发用 `pip install -r backend/requirements.txt`，在 PostgreSQL 与 Redis 可达时设置 `DATABASE_URL`、`REDIS_URL`、`JWT_SECRET`、`PROJECT_ID`，进入 `backend` 后运行 `uvicorn main:app` 及 `python -m core.queue_worker`。数据和质量阈值用于模拟班次。许可证见 [LICENSE](LICENSE)。
